@@ -75,3 +75,17 @@ async def test_offset_equivalent_replay(alice, booking_payload):
     replay = await alice.post("/bookings", json=booking_payload, headers=key)
     assert replay.status_code == 201
     assert replay.json() == created.json()
+
+
+@pytest.mark.parametrize(("minutes", "expected"), [(30, 201), (45, 422)])
+async def test_friday_midnight(alice, resource, minutes, expected):
+    moscow = timezone(timedelta(hours=3))
+    start = datetime.now(moscow) + timedelta(days=7)
+    start += timedelta(days=(4 - start.weekday()) % 7)
+    start = start.replace(hour=23, minute=30, second=0, microsecond=0)
+    body = {"resource_id": resource["id"], "starts_at": start.isoformat(),
+            "ends_at": (start + timedelta(minutes=minutes)).isoformat()}
+    reply = await alice.post("/bookings", json=body, headers=idem())
+    assert reply.status_code == expected
+    if expected == 422:
+        assert reply.json()["error"]["code"] == "NON_WORKING_DAY"

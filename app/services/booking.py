@@ -48,17 +48,48 @@ def validate_interval(data):
         ])
 
 
+async def replay_booking(conn, user_id, key, fields):
+    existing = await queries.booking_by_key(conn, user_id, key)
+    if existing is None:
+        return None
+    if any(existing[name] != value for name, value in fields.items()):
+        raise DomainError("IDEMPOTENCY_MISMATCH", "Ключ использован с другими данными")
+    return dict(existing, status="pending")
+
+
+async def check_calendar(data, calendar):
+    moscow = timezone(timedelta(hours=3))
+    first = data.starts_at.astimezone(moscow).date()
+    last = (data.ends_at.astimezone(moscow) - timedelta(microseconds=1)).date()
+    stale = False
+    for offset in range((last - first).days + 1):
+        day = first + timedelta(days=offset)
+        working, approximate = await calendar.workday(day)
+        if not working:
+            field = "starts_at" if day == first else "ends_at"
+            raise DomainError("NON_WORKING_DAY", "Бронь захватывает нерабочий день", [
+                {"field": field, "issue": "business_rule", "message": f"{day} — нерабочий день"}
+            ])
+        stale = stale or approximate
+    return stale
+
+
 async def create_booking(user_id, data, key, calendar):
     fields = data.model_dump()
-    async with engine.begin() as conn:
-        # Один сотрудник может одновременно отправить запросы на разные комнаты.
-        await queries.by_id(conn, users, user_id, lock=True)
-        existing = await queries.booking_by_key(conn, user_id, key)
-        if existing is not None:
-            if any(existing[name] != value for name, value in fields.items()):
-                raise DomainError("IDEMPOTENCY_MISMATCH", "Ключ использован с другими данными")
-            return dict(existing, status="pending")
+    async with engine.connect() as conn:
+        replay = await replay_booking(conn, user_id, key, fields)
+    if replay is not None:
+        return replay
 
+    validate_interval(data)
+    stale = await check_calendar(data, calendar)
+
+    async with engine.begin() as conn:
+        await queries.by_id(conn, users, user_id, lock=True)
+        # За время ожидания календаря тот же ключ мог сохранить другой запрос.
+        replay = await replay_booking(conn, user_id, key, fields)
+        if replay is not None:
+            return replay
         validate_interval(data)
         room = await require_room(conn, data.resource_id)
         if not room.is_active:
@@ -68,12 +99,6 @@ async def create_booking(user_id, data, key, calendar):
         if await queries.active_count(conn, user_id) >= 5:
             raise DomainError("BOOKING_LIMIT_REACHED", "У сотрудника уже пять активных броней")
 
-        day = data.starts_at.astimezone(timezone(timedelta(hours=3))).date()
-        working, stale = await calendar.workday(day)
-        if not working:
-            raise DomainError("NON_WORKING_DAY", "Начало брони приходится на выходной", [
-                {"field": "starts_at", "issue": "business_rule", "message": "Выберите рабочий день"}
-            ])
         values = dict(fields, calendar_data_stale=stale, user_id=user_id, status="pending", idempotency_key=key)
         try:
             return await queries.create(conn, bookings, values)
