@@ -48,7 +48,7 @@ def validate_interval(data):
         ])
 
 
-async def create_booking(user_id, data, key):
+async def create_booking(user_id, data, key, calendar):
     fields = data.model_dump()
     async with engine.begin() as conn:
         # Один сотрудник может одновременно отправить запросы на разные комнаты.
@@ -68,7 +68,13 @@ async def create_booking(user_id, data, key):
         if await queries.active_count(conn, user_id) >= 5:
             raise DomainError("BOOKING_LIMIT_REACHED", "У сотрудника уже пять активных броней")
 
-        values = dict(fields, user_id=user_id, status="pending", idempotency_key=key)
+        day = data.starts_at.astimezone(timezone(timedelta(hours=3))).date()
+        working, stale = await calendar.workday(day)
+        if not working:
+            raise DomainError("NON_WORKING_DAY", "Начало брони приходится на выходной", [
+                {"field": "starts_at", "issue": "business_rule", "message": "Выберите рабочий день"}
+            ])
+        values = dict(fields, calendar_data_stale=stale, user_id=user_id, status="pending", idempotency_key=key)
         try:
             return await queries.create(conn, bookings, values)
         except IntegrityError as exc:

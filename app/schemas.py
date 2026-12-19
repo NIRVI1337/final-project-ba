@@ -35,6 +35,7 @@ class CreateBookingRequest(BaseModel):
 
 
 class Booking(CreateBookingRequest):
+    calendar_data_stale: bool
     id: int
     user_id: int
     status: BookingStatus
@@ -67,3 +68,18 @@ class AvailabilityResponse(BaseModel):
     resource_id: int
     date: date
     slots: list[AvailabilitySlot]
+
+
+class ReportRequest(BaseModel):
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+
+
+class RoomHours(BaseModel):
+    resource_id: int
+    hours: float
+
+
+class Report(ReportRequest):
+    id: int
+    rooms: list[RoomHours]

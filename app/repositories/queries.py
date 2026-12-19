@@ -1,4 +1,6 @@
-from sqlalchemy import func, insert, select, update
+from datetime import timedelta
+
+from sqlalchemy import text, func, insert, select, update
 
 from app.repositories.db import bookings, rooms, users
 
@@ -77,3 +79,21 @@ async def active_count(conn, user_id):
         bookings.c.ends_at > func.clock_timestamp(),
     )
     return await conn.scalar(query)
+
+
+async def expire_pending(conn):
+    await conn.execute(update(bookings).where(
+        bookings.c.status == "pending",
+        bookings.c.created_at <= func.now() - timedelta(minutes=15),
+    ).values(status="cancelled"))
+
+
+async def room_hours(conn, start, end):
+    rows = await conn.execute(text("""
+        SELECT r.id AS resource_id, COALESCE(SUM(EXTRACT(EPOCH FROM
+            (LEAST(b.ends_at, :end) - GREATEST(b.starts_at, :start)))) / 3600, 0) AS hours
+        FROM rooms r LEFT JOIN bookings b ON b.resource_id = r.id
+            AND b.status <> 'cancelled' AND b.starts_at < :end AND b.ends_at > :start
+        GROUP BY r.id ORDER BY r.id
+    """), {"start": start, "end": end})
+    return [{"resource_id": row.resource_id, "hours": float(row.hours)} for row in rows]

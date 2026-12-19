@@ -1,5 +1,6 @@
 from sqlalchemy import (BigInteger, Boolean, Column, DateTime, ForeignKey, Integer,
                         MetaData, String, Table, Uuid, func)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import settings
@@ -30,6 +31,15 @@ bookings = Table(
     Column("ends_at", DateTime(timezone=True), nullable=False),
     Column("status", String(10), nullable=False),
     Column("idempotency_key", Uuid),
+    Column("calendar_data_stale", Boolean, nullable=False, server_default="false"),
     Column("comment", String(500)),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+reports = Table(
+    "reports", metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("starts_at", DateTime(timezone=True), nullable=False),
+    Column("ends_at", DateTime(timezone=True), nullable=False),
+    Column("rooms", JSONB, nullable=False),
 )

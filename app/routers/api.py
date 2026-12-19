@@ -2,12 +2,12 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Path, Query, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime
 
 from app import schemas
-from app.services import auth, booking
+from app.services import auth, booking, reports
 
 router = APIRouter(prefix="/api/v1")
 bearer = HTTPBearer(auto_error=False)
@@ -57,9 +57,9 @@ async def availability(resource_id: Id, user: User, day: Annotated[date, Query(a
 
 
 @router.post("/bookings", operation_id="createBooking", response_model=schemas.Booking, status_code=201)
-async def add_booking(data: schemas.CreateBookingRequest, response: Response, user: User,
+async def add_booking(request: Request, data: schemas.CreateBookingRequest, response: Response, user: User,
                       key: Annotated[UUID, Header(alias="Idempotency-Key")]):
-    result = await booking.create_booking(user[0], data, key)
+    result = await booking.create_booking(user[0], data, key, request.app.state.calendar)
     response.headers["Location"] = f"/api/v1/bookings/{result['id']}"
     return result
 
@@ -86,3 +86,15 @@ async def confirm(booking_id: Id, user: User):
 @router.post("/bookings/{booking_id}/cancel", operation_id="cancelBooking", response_model=schemas.Booking)
 async def cancel(booking_id: Id, user: User):
     return await booking.change_status(user[0], booking_id, "cancelled")
+
+
+@router.post("/reports", operation_id="createReport", response_model=schemas.Report, status_code=201)
+async def create_report(data: schemas.ReportRequest, user: User, response: Response):
+    report = await reports.create(data)
+    response.headers["Location"] = f"/api/v1/reports/{report.id}"
+    return report
+
+
+@router.get("/reports/{report_id}", operation_id="getReport", response_model=schemas.Report)
+async def get_report(report_id: Id, user: User):
+    return await reports.get(report_id)

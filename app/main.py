@@ -1,4 +1,12 @@
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
+
+import httpx
+from sqlalchemy.exc import SQLAlchemyError
+from app.config import settings
+from app.repositories.queries import expire_pending
+from app.services.calendar import Calendar
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -11,10 +19,29 @@ from app.routers.api import router
 from app.services.errors import DomainError
 
 
+async def cleanup():
+    while True:
+        try:
+            async with engine.begin() as conn:
+                await expire_pending(conn)
+        except SQLAlchemyError:
+            logging.exception("Ошибка автоотмены броней")
+        await asyncio.sleep(1)
+
+
 @asynccontextmanager
 async def lifespan(app):
-    yield
-    await engine.dispose()
+    async with httpx.AsyncClient(base_url=settings.calendar_base_url,
+                                 timeout=httpx.Timeout(1.0, connect=0.5)) as client:
+        app.state.calendar = Calendar(client)
+        task = asyncio.create_task(cleanup())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            await engine.dispose()
 
 
 app = FastAPI(title="Бронирование переговорных", lifespan=lifespan)
@@ -24,6 +51,7 @@ codes = {
     "INVALID_REQUEST": 400, "UNAUTHORIZED": 401, "FORBIDDEN": 403,
     "NOT_FOUND": 404, "RESOURCE_INACTIVE": 409, "INVALID_STATE": 409,
     "SLOT_TAKEN": 409, "IDEMPOTENCY_MISMATCH": 409, "BOOKING_LIMIT_REACHED": 409,
+    "REPORT_EXISTS": 409, "NON_WORKING_DAY": 422,
     "VALIDATION_ERROR": 422,
 }
 

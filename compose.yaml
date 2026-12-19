@@ -29,7 +29,7 @@ services:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
-      CALENDAR_BASE_URL: http://calendar:9000
+      CALENDAR_BASE_URL: ${CALENDAR_BASE_URL:-http://calendar:9000}
     depends_on:
       db:
         condition: service_healthy

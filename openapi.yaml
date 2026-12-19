@@ -348,6 +348,47 @@ paths:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
 
+  /reports:
+    post:
+      operationId: createReport
+      summary: Сохранить загрузку комнат за период
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReportRequest"}
+      responses:
+        "201":
+          description: Отчёт сохранён
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Report"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/ValidationFailed"}
+
+  /reports/{report_id}:
+    get:
+      operationId: getReport
+      summary: Получить сохранённый отчёт
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: Сохранённый отчёт
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Report"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationFailed"}
+
 components:
 
   securitySchemes:
@@ -410,6 +451,33 @@ components:
       example: "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 
   schemas:
+
+    ReportRequest:
+      type: object
+      required: [starts_at, ends_at]
+      properties:
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+      examples:
+        - {starts_at: "2026-09-01T10:00:00Z", ends_at: "2026-09-01T12:00:00Z"}
+
+    Report:
+      allOf:
+        - {$ref: "#/components/schemas/ReportRequest"}
+        - type: object
+          required: [id, rooms]
+          properties:
+            id: {type: integer}
+            rooms:
+              type: array
+              items:
+                type: object
+                required: [resource_id, hours]
+                properties:
+                  resource_id: {type: integer}
+                  hours: {type: number, minimum: 0}
+      examples:
+        - {id: 1, starts_at: "2026-09-01T10:00:00Z", ends_at: "2026-09-01T12:00:00Z", rooms: [{resource_id: 1, hours: 0.5}]}
 
     TokenRequest:
       type: object
