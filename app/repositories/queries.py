@@ -63,3 +63,17 @@ async def occupied(conn, room_id, start, end):
         bookings.c.starts_at < end, bookings.c.ends_at > start,
     ).order_by(bookings.c.starts_at)
     return (await conn.execute(query)).all()
+
+
+async def booking_by_key(conn, user_id, key):
+    query = select(bookings).where(bookings.c.user_id == user_id,
+                                   bookings.c.idempotency_key == key)
+    return (await conn.execute(query)).mappings().one_or_none()
+
+
+async def active_count(conn, user_id):
+    query = select(func.count()).select_from(bookings).where(
+        bookings.c.user_id == user_id, bookings.c.status != "cancelled",
+        bookings.c.ends_at > func.clock_timestamp(),
+    )
+    return await conn.scalar(query)

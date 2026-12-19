@@ -59,8 +59,8 @@ async def availability(resource_id: Id, user: User, day: Annotated[date, Query(a
 @router.post("/bookings", operation_id="createBooking", response_model=schemas.Booking, status_code=201)
 async def add_booking(data: schemas.CreateBookingRequest, response: Response, user: User,
                       key: Annotated[UUID, Header(alias="Idempotency-Key")]):
-    result = await booking.create_booking(user[0], data)
-    response.headers["Location"] = f"/api/v1/bookings/{result.id}"
+    result = await booking.create_booking(user[0], data, key)
+    response.headers["Location"] = f"/api/v1/bookings/{result['id']}"
     return result
 
 

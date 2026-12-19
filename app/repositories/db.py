@@ -1,5 +1,5 @@
 from sqlalchemy import (BigInteger, Boolean, Column, DateTime, ForeignKey, Integer,
-                        MetaData, String, Table, func)
+                        MetaData, String, Table, Uuid, func)
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import settings
@@ -29,6 +29,7 @@ bookings = Table(
     Column("starts_at", DateTime(timezone=True), nullable=False),
     Column("ends_at", DateTime(timezone=True), nullable=False),
     Column("status", String(10), nullable=False),
+    Column("idempotency_key", Uuid),
     Column("comment", String(500)),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )

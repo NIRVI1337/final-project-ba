@@ -1,7 +1,9 @@
 from datetime import datetime, time, timedelta, timezone
 
+from sqlalchemy.exc import IntegrityError
+
 from app.repositories import queries
-from app.repositories.db import bookings, engine, rooms
+from app.repositories.db import bookings, engine, rooms, users
 from app.services.errors import DomainError
 
 
@@ -29,18 +31,50 @@ async def create_room(is_admin, data):
         return await queries.create(conn, rooms, data.model_dump())
 
 
-async def create_booking(user_id, data):
-    if data.starts_at >= data.ends_at:
-        message = "Конец брони должен быть позже начала"
-        raise DomainError("VALIDATION_ERROR", message, [
-            {"field": "ends_at", "issue": "business_rule", "message": message}
+def validate_interval(data):
+    start = data.starts_at.astimezone(timezone.utc)
+    duration = data.ends_at.astimezone(timezone.utc) - start
+    errors = []
+    if start <= datetime.now(timezone.utc):
+        errors.append(("starts_at", "Начало брони должно быть в будущем"))
+    if start.minute % 15 or start.second or start.microsecond:
+        errors.append(("starts_at", "Начало брони должно быть кратно 15 минутам"))
+    if not timedelta(minutes=15) <= duration <= timedelta(hours=8):
+        errors.append(("ends_at", "Длительность брони должна быть от 15 минут до 8 часов"))
+    if errors:
+        raise DomainError("VALIDATION_ERROR", "Проверьте интервал брони", [
+            {"field": field, "issue": "business_rule", "message": message}
+            for field, message in errors
         ])
+
+
+async def create_booking(user_id, data, key):
+    fields = data.model_dump()
     async with engine.begin() as conn:
+        # Один сотрудник может одновременно отправить запросы на разные комнаты.
+        await queries.by_id(conn, users, user_id, lock=True)
+        existing = await queries.booking_by_key(conn, user_id, key)
+        if existing is not None:
+            if any(existing[name] != value for name, value in fields.items()):
+                raise DomainError("IDEMPOTENCY_MISMATCH", "Ключ использован с другими данными")
+            return dict(existing, status="pending")
+
+        validate_interval(data)
         room = await require_room(conn, data.resource_id)
         if not room.is_active:
             raise DomainError("RESOURCE_INACTIVE", "Переговорка отключена")
-        values = dict(data.model_dump(), user_id=user_id, status="pending")
-        return await queries.create(conn, bookings, values)
+        if await queries.occupied(conn, room.id, data.starts_at, data.ends_at):
+            raise DomainError("SLOT_TAKEN", "Это время уже занято")
+        if await queries.active_count(conn, user_id) >= 5:
+            raise DomainError("BOOKING_LIMIT_REACHED", "У сотрудника уже пять активных броней")
+
+        values = dict(fields, user_id=user_id, status="pending", idempotency_key=key)
+        try:
+            return await queries.create(conn, bookings, values)
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "23P01":
+                raise DomainError("SLOT_TAKEN", "Это время уже занято") from exc
+            raise
 
 
 async def owned_booking(conn, user_id, booking_id, lock=False):
