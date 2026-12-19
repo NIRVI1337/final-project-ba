@@ -91,7 +91,7 @@ async def expire_pending(conn):
 async def room_hours(conn, start, end):
     rows = await conn.execute(text("""
         SELECT r.id AS resource_id, COALESCE(SUM(EXTRACT(EPOCH FROM
-            (LEAST(b.ends_at, :end) - GREATEST(b.starts_at, :start)))) / 3600, 0) AS hours
+            (LEAST(b.ends_at, :end) - GREATEST(b.starts_at, :start)))) FILTER (WHERE b.id IS NOT NULL) / 3600, 0) AS hours
         FROM rooms r LEFT JOIN bookings b ON b.resource_id = r.id
             AND b.status <> 'cancelled' AND b.starts_at < :end AND b.ends_at > :start
         GROUP BY r.id ORDER BY r.id
